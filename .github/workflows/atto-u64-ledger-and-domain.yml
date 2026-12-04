@@ -1,0 +1,168 @@
+name: Atto full-width host ledgers and domain allocation
+on:
+  push:
+    branches: ['ci/atto-u64-ledger-and-domain-20261204']
+    paths: ['.github/workflows/atto-u64-ledger-and-domain.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    name: exact-host (${{ matrix.lane }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: java
+            repo: atto-source.java
+            head: c0629a6ed98d1499c0dd2d104d1e5e857e16024b
+            tree: 5fcfaaad852d86bed2952c1e59bccf357786c909
+          - lane: llvm
+            repo: atto-source.llvm
+            head: a99d5c5e964ec66927f8c523ff5d26ba14ba3bd9
+            tree: 07964a0f5bc00b8a81ef4e0250fec06e01bdc3ae
+          - lane: rs
+            repo: atto-source.rs
+            head: c0ed5a69dc545c4e2ca13587c3fe1cf77e999887
+            tree: 056a91024244a133b268f6e6b692c0a456280920
+          - lane: cranelift
+            repo: atto-source.cranelift
+            head: d0d84721566abb20865c23f42e71da78e648e259
+            tree: 3ca7633e4c48194116168f17258f0a11b0fbf003
+          - lane: wasm
+            repo: atto-source.wasm
+            head: 39c59ef3f3b48fe7ef0f8d46749430d91791ec86
+            tree: 7e0b8f85485e81ddfe5658f2e784ae8e39a7dd40
+          - lane: js
+            repo: atto-source.js
+            head: 982755deadec0f928bc215089c9bfe2e7201dfc6
+            tree: b382f6b45708b74052462582a5cff72d9fb355b9
+          - lane: forge
+            repo: atto-source.forge
+            head: 449b2dc1633d412692fdcfe78f6ff51497192760
+            tree: a47e85c09c9a9ae92f17ee4a55127388e51427f1
+          - lane: net
+            repo: atto-source.net
+            head: 84bbdc9a30877e39c4661a0698601f05ca374be0
+            tree: 2ebf7b77c74f9930319336f8eb8e667172be7f95
+          - lane: shared-id
+            repo: atto-source.llvm
+            head: 3cc551279f0f53abf9869a740759d08a854a6df2
+            tree: 7d0c2b41f623f9a36277e4368661025bcc8f7763
+          - lane: registry-id
+            repo: atto-source.llvm
+            head: 5817b79b6dcac323c143e50988b07cd0f560fe95
+            tree: 5f6758d39e4c5c848fe855c3582897d39570d633
+          - lane: identity-census
+            repo: atto-source.llvm
+            head: 742263c5884a00d241aec2f1f97739b3dddb0f54
+            tree: bb672ce61e29d62c0efa45ff0bad212aa8d80297
+    env:
+      LANE: ${{ matrix.lane }}
+      SOURCE_REPO: ${{ matrix.repo }}
+      SOURCE_HEAD: ${{ matrix.head }}
+      SOURCE_TREE: ${{ matrix.tree }}
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        if: matrix.lane == 'net'
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Fetch and verify public Git objects without credentials
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init "$1"
+            git -C "$1" fetch --depth=1 --no-tags "https://github.com/atto-lang/$2.git" "$3"
+            test "$(git -C "$1" rev-parse FETCH_HEAD)" = "$3"
+            git -C "$1" fsck --full --strict --no-reflogs FETCH_HEAD
+            git -C "$1" checkout --detach FETCH_HEAD
+          }
+          fetch source "$SOURCE_REPO" "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+          if [[ "$LANE" == net ]]; then
+            fetch oracle atto-platform-conformance dca7a9424eb684674aa950aff22a9a9ea0818694
+            test "$(git hash-object oracle/formal/actor-loan-ticket-history-receipt.mjs)" = 149cc5d4d2ffb9271cd50dcd2be36641efdd82a3
+          fi
+      - name: Run actual host implementation checks
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          oracle="$PWD/oracle/formal/actor-loan-ticket-history-receipt.mjs"
+          cd source
+          ledger_line='LEDGER_U64_PASS cases=784 admits=622 denies=946'
+          run_ledger() {
+            "$@" | tee "$work/run.log"
+            grep -Fx "$ledger_line" "$work/run.log"
+          }
+          case "$LANE" in
+            java)
+              javac --release 17 -Xlint:all -Werror -d "$work" \
+                src/main/java/dev/atto/runtime/memory/PhysicalReservationLedgerV1.java verification/PhysicalLedgerU64BoundariesV1.java
+              run_ledger java -cp "$work" PhysicalLedgerU64BoundariesV1
+              ;;
+            llvm|forge)
+              g++ -std=c++20 -O2 -UNDEBUG -Wall -Wextra -Werror -pthread verification/physical_ledger_u64_boundaries_v1.cpp -o "$work/gcc"
+              run_ledger "$work/gcc"
+              clang++ -std=c++20 -O1 -UNDEBUG -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-omit-frame-pointer verification/physical_ledger_u64_boundaries_v1.cpp -o "$work/clang"
+              run_ledger "$work/clang"
+              ;;
+            rs|cranelift)
+              edition=2021
+              if [[ "$LANE" == cranelift ]]; then edition=2024; fi
+              file=tests/physical_ledger_u64_boundaries_v1.rs
+              rustc --edition="$edition" --test -C overflow-checks=yes "$file" -o "$work/debug"
+              run_ledger "$work/debug" --nocapture
+              rustc --edition="$edition" --test -C overflow-checks=yes -O "$file" -o "$work/optimized"
+              run_ledger "$work/optimized" --nocapture
+              ;;
+            js|wasm)
+              run_ledger node tests/physical-ledger-u64-boundaries-v1.mjs
+              ;;
+            net)
+              project=verification/PhysicalLedgerU64BoundariesV1/PhysicalLedgerU64BoundariesV1.csproj
+              for config in Debug Release; do
+                run_ledger dotnet run --project "$project" -c "$config"
+                grep -Fx 'LEDGER_RECEIPT_IDENTITY_PASS caps=7' "$work/run.log"
+              done
+              dotnet publish "$project" -c Release -r linux-x64 -p:PublishAot=true -o "$work/publish"
+              mkdir "$work/isolated"
+              cp "$work/publish/PhysicalLedgerU64BoundariesV1" "$work/isolated/"
+              file "$work/isolated/PhysicalLedgerU64BoundariesV1"
+              run_ledger env -i PATH=/usr/bin:/bin "$work/isolated/PhysicalLedgerU64BoundariesV1"
+              grep -Fx 'LEDGER_RECEIPT_IDENTITY_PASS caps=7' "$work/run.log"
+              export ATTO_HISTORY_HEAD="$SOURCE_HEAD" ATTO_HISTORY_TREE="$SOURCE_TREE"
+              export ATTO_HISTORY_ADAPTER="$(sha256sum verification/ActorArenaBudgetContentionV1/ReservationHistory.cs | cut -d' ' -f1)"
+              export ATTO_HISTORY_PATH="$work/arena-history.jsonl"
+              history_project=verification/ActorArenaBudgetContentionV1/ActorArenaBudgetContentionV1.csproj
+              check_history() {
+                "$@" | tee "$work/history.log"
+                grep -Fx 'NET_RESERVATION_HISTORY_PASS rounds=64 calls=192' "$work/history.log"
+                node verification/ActorArenaBudgetContentionV1/check-history.mjs "$oracle" "$ATTO_HISTORY_PATH"
+                rm -- "$ATTO_HISTORY_PATH"
+              }
+              for config in Debug Release; do
+                check_history dotnet run --project "$history_project" -c "$config"
+              done
+              dotnet publish "$history_project" -c Release -r linux-x64 -p:PublishAot=true -o "$work/history-native"
+              mkdir "$work/history-isolated"
+              cp "$work/history-native/ActorArenaBudgetContentionV1" "$work/history-isolated/"
+              check_history "$work/history-isolated/ActorArenaBudgetContentionV1"
+              ;;
+            shared-id|registry-id|identity-census)
+              case "$LANE" in
+                shared-id) input=tests/native_shared_domain_arena_test.cpp;;
+                registry-id) input=tests/native_region_registry_test.cpp;;
+                identity-census) input=tests/native_monotonic_domain_v1_test.cpp;;
+              esac
+              g++ -std=c++20 -O2 -UNDEBUG -Wall -Wextra -Werror -pthread -Isrc/main/cpp "$input" -o "$work/gcc"
+              "$work/gcc"
+              clang++ -std=c++20 -O1 -UNDEBUG -g -Wall -Wextra -Werror -pthread -Isrc/main/cpp -fsanitize=address,undefined -fno-omit-frame-pointer "$input" -o "$work/clang"
+              "$work/clang"
+              ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          git diff --exit-code HEAD --
