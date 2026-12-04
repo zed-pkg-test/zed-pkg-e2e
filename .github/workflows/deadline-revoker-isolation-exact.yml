@@ -1,0 +1,26 @@
+name: Deadline revoker isolation exact reference
+on:
+  push:
+    branches: [ci/deadline-revoker-isolation-20261204]
+    paths: ['.github/workflows/deadline-revoker-isolation-exact.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact public model and negative controls
+        run: |
+          set -euo pipefail
+          git init source
+          GIT_TERMINAL_PROMPT=0 git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git eabcc84505c63708a7809bb17a6d1eadf8968802
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = eabcc84505c63708a7809bb17a6d1eadf8968802
+          test "$(git hash-object formal/DeadlineRevokerIsolation.mjs)" = 84f4596601e43b433aaf31da9b5b6307ac573cfe
+          node --version
+          node formal/DeadlineRevokerIsolation.mjs | tee "$RUNNER_TEMP/result"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(x.states!==343||x.edges!==6174||x.changes!==882||Object.keys(x.witnesses).length!==5||x.blockedTimerWitness!==true)process.exit(1)' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
