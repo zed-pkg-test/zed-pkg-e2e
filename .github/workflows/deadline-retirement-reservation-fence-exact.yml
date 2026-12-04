@@ -1,0 +1,26 @@
+name: Deadline retirement reservation fence exact reference
+on:
+  push:
+    branches: [ci/deadline-retirement-reservation-fence-20261204]
+    paths: ['.github/workflows/deadline-retirement-reservation-fence-exact.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact public model and negative controls
+        run: |
+          set -euo pipefail
+          git init source
+          GIT_TERMINAL_PROMPT=0 git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git aface27ce8215e108b6e03b46e11a663dc373066
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = aface27ce8215e108b6e03b46e11a663dc373066
+          test "$(git hash-object formal/DeadlineRetirementReservationFence.mjs)" = 1fea1bccadbea07e492d04419b0e473680f04fc3
+          node --version
+          node formal/DeadlineRetirementReservationFence.mjs | tee "$RUNNER_TEMP/result"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(x.states!==30||x.edges!==270||x.changed!==46||Object.keys(x.witnesses).length!==6||x.lateReservationWitness!==true)process.exit(1)' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
