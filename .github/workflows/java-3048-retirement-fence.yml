@@ -1,0 +1,51 @@
+name: Deadline retirement reservation fence
+on:
+  push:
+    branches: [ci/java-3048-retirement-fence-20261204]
+    paths: ['.github/workflows/java-3048-retirement-fence.yml']
+permissions:
+  contents: read
+jobs:
+  scheduler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: [6214a3ecbdaf270ce6087deb76e1af1b260257f1, 0027211f933bc3ee9f0631f01d68e70beb2d1abb]
+    steps:
+      - name: Exact public source
+        env:
+          SOURCE_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          git init source
+          GIT_TERMINAL_PROMPT=0 git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$SOURCE_SHA"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+          github-token: ''
+      - name: Actual owned-revoker regression and scheduler suites
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/test/java/dev/oreslang/runtime/OresSchedulerQuiescenceTest.java)" = c94e1f421b1fa8f51cf299fa623342b99db4bf85
+          if test "$SOURCE_SHA" = '6214a3ecbdaf270ce6087deb76e1af1b260257f1'; then
+            test "$(git hash-object src/main/java/dev/oreslang/runtime/OresScheduler.java)" = e9a81a20327c9576e5123f2c76ddb51214e60318
+            for round in 1 2 3; do
+              mvn -B -ntp -DfailIfNoTests=true '-Dtest=CleanupAwareSchedulerCancellationTest,OresSchedulerQuiescenceTest,TaskMapParallelTest,LocalityCarrierPoolTest,LocalityCarrierPoolPropertyTest' test 2>&1 | tee "$RUNNER_TEMP/runtime-$round.log"
+              grep -E 'Tests run: [1-9][0-9]*, Failures: 0, Errors: 0, Skipped: 0' "$RUNNER_TEMP/runtime-$round.log"
+              if grep -F 'scheduler accepted dispatch underflow' "$RUNNER_TEMP/runtime-$round.log"; then exit 1; fi
+            done
+          else
+            mvn -B -ntp -DfailIfNoTests=true '-Dtest=OresSchedulerQuiescenceTest#staleDeadlineCannotReserveAfterTerminalRetirement' test
+          fi
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
