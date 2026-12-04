@@ -1,0 +1,26 @@
+name: Captured producer revoker debt exact reference
+on:
+  push:
+    branches: [ci/captured-producer-revoker-debt-20261204]
+    paths: ['.github/workflows/captured-producer-revoker-debt-exact.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exact public model and negative controls
+        run: |
+          set -euo pipefail
+          git init source
+          GIT_TERMINAL_PROMPT=0 git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 3d2ce3e876a7339504916aec3a0fff2ef947e097
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 3d2ce3e876a7339504916aec3a0fff2ef947e097
+          test "$(git hash-object formal/CapturedProducerRevokerDebt.mjs)" = 9be46a868f72779cb70206b824943debf4736166
+          node --version
+          node formal/CapturedProducerRevokerDebt.mjs | tee "$RUNNER_TEMP/result"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(x.states!==34||x.edges!==340||x.changed!==72||Object.keys(x.witnesses).length!==6)process.exit(1)' "$RUNNER_TEMP/result"
+          git diff --exit-code HEAD
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
