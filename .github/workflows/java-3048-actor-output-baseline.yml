@@ -1,0 +1,29 @@
+name: Actor output lock regression baseline
+on:
+  push:
+    branches: [ci/java-3048-actor-output-baseline-20261204]
+    paths: ['.github/workflows/java-3048-actor-output-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source
+        run: |
+          set -euo pipefail
+          git init source
+          GIT_TERMINAL_PROMPT=0 git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git 37e23e807e257206e6cfd3369654a024482d642e
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 37e23e807e257206e6cfd3369654a024482d642e
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+          github-token: ''
+      - name: Actual baseline actor output regression
+        working-directory: source
+        run: mvn -B -ntp -DfailIfNoTests=true '-Dtest=ActorRetainedOutputAccountingTest,ActorOutputDeferredWriteTest' test
