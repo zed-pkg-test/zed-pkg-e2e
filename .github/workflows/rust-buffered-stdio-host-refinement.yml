@@ -1,0 +1,41 @@
+name: Mirrored Rust buffered stdio host refinement
+on:
+  pull_request:
+    paths:
+      - 'mirrors/atto-source.rs/src/buffered_stdio.rs'
+      - '.github/workflows/rust-buffered-stdio-host-refinement.yml'
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact mirrored source and execute actual Rust module
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'
+          test "$(git hash-object mirrors/atto-source.rs/src/buffered_stdio.rs)" = "f77b37488dc529634e557883994fde828fdab989"
+          rustc --version
+          flags=()
+          if [ "$OPT" = optimized ]; then flags=(-O); fi
+          rustc --edition=2024 -D warnings -C overflow-checks=yes --test "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/host-tests"
+          timeout 180s "$RUNNER_TEMP/host-tests" --nocapture | tee "$RUNNER_TEMP/host.log"
+          grep -E '^test result: ok\. 15 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/host.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "SOURCE_COMMIT 294d86e3af86daf2b68e418e760aefa13049d677"
+          echo "SOURCE_BLOB f77b37488dc529634e557883994fde828fdab989"
