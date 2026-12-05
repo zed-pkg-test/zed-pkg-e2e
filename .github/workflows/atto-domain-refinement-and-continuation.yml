@@ -1,0 +1,115 @@
+name: Atto domain refinement and continuation ownership
+on:
+  push:
+    branches: [ci/atto-domain-refinement-and-continuation-20261204]
+    paths: ['.github/workflows/atto-domain-refinement-and-continuation.yml']
+permissions: {}
+jobs:
+  replay:
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: refinement-z3
+            repo: atto-platform-conformance
+            head: ef4dbfeae2d838c433d2703055585b020ae5320a
+            tree: ed2d6adb0327454eb12000b9c3a951bb747be7f1
+          - lane: continuation-gcc
+            repo: atto-source.llvm
+            head: a3e9903683840263629d24ce32536944775267f6
+            tree: e7801c98c2abc90938a44e736a2e5263effa53bc
+          - lane: continuation-clang
+            repo: atto-source.llvm
+            head: a3e9903683840263629d24ce32536944775267f6
+            tree: e7801c98c2abc90938a44e736a2e5263effa53bc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      LANE: ${{ matrix.lane }}
+      REPO: ${{ matrix.repo }}
+      SOURCE_HEAD: ${{ matrix.head }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Verify public source at the pinned head and tree
+        run: |
+          set -euo pipefail
+          [[ "$REPO" =~ ^atto-[a-z.-]+$ ]]
+          [[ "$SOURCE_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+          git init -q source
+          git -C source -c credential.helper= fetch -q --no-tags --depth=1 "https://github.com/atto-lang/$REPO.git" "$SOURCE_HEAD"
+          git -C source -c advice.detachedHead=false checkout --detach -q FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          git -C source fsck --full --strict
+          git -C source log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+      - name: Replay the exact SMT-LIB proof and mutants
+        if: matrix.lane == 'refinement-z3'
+        working-directory: source
+        env:
+          MODEL: formal/DomainIdentityRepresentation.smt2
+        run: |
+          set -euo pipefail
+          test "$(git hash-object "$MODEL")" = "$(git rev-parse "HEAD:$MODEL")"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          def solve(source):
+              proc = subprocess.run(
+                  ["z3", "-T:45", "-in", "-smt2"], input=source, text=True,
+                  capture_output=True, check=True, timeout=50,
+              )
+              if proc.stderr:
+                  raise SystemExit(proc.stderr)
+              rows = proc.stdout.splitlines()
+              if len(rows) != 22 or any(row not in {"sat", "unsat"} for row in rows[1::2]):
+                  raise SystemExit(f"Unexpected solver output: {rows}")
+              return rows
+
+          model = Path(os.environ["MODEL"]).read_text()
+          baseline = solve(model)
+          if baseline[1::2] != ["unsat"] * 7 + ["sat"] * 4:
+              raise SystemExit(f"Unexpected proof result: {baseline}")
+          for old, new in (
+              ("(bvult expected last-valid)", "(bvule expected last-valid)"),
+              ("(= last expected)", "true"),
+          ):
+              if model.count(old) != 1:
+                  raise SystemExit(f"Missing or ambiguous mutation target: {old}")
+              mutant = solve(model.replace(old, new))
+              if mutant[4] != "success and failure agree" or mutant[5] != "sat":
+                  raise SystemExit(f"Undetected mutation: {old}")
+              print(f"DOMAIN_REFINEMENT_MUTANT_DETECTED {old}")
+          print("\n".join(baseline))
+          print("DOMAIN_REFINEMENT_PASS 7 UNSAT 4 SAT 2 MUTANTS")
+          PY
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Build and run actual C continuation stores under sanitizers
+        if: startsWith(matrix.lane, 'continuation-')
+        working-directory: source
+        run: |
+          set -euo pipefail
+          cc=gcc
+          cxx=g++
+          if [[ "$LANE" == continuation-clang ]]; then cc=clang; cxx=clang++; fi
+          path=tests/native_task_continuation_gate_test.cpp
+          test "$(git hash-object "$path")" = b2fdbe624ded2254ef81c4e7c50f1e33bcb41f33
+          grep -F 'registration_exhaustion_preserves_wait_ownership();' "$path"
+          flags=(-O1 -g -Wall -Wextra -Wpedantic -Werror -UNDEBUG -fno-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/main/cpp)
+          for name in NativeExecutionContextStore NativeContinuationStore NativeAwaitTraceBridge; do
+            "$cc" -std=c17 "${flags[@]}" -c "src/main/cpp/oreslang/runtime/$name.c" -o "$RUNNER_TEMP/$name.o"
+          done
+          "$cxx" -std=c++17 "${flags[@]}" -no-pie -pthread "$path" \
+            "$RUNNER_TEMP/NativeExecutionContextStore.o" "$RUNNER_TEMP/NativeContinuationStore.o" \
+            "$RUNNER_TEMP/NativeAwaitTraceBridge.o" -o "$RUNNER_TEMP/gate"
+          timeout 120 "$RUNNER_TEMP/gate" | tee "$RUNNER_TEMP/gate.log"
+          grep -Fx NATIVE_TASK_CONTINUATION_GATE_PASS "$RUNNER_TEMP/gate.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
