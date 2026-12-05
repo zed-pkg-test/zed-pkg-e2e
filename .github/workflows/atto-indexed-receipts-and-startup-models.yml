@@ -1,0 +1,144 @@
+name: Atto indexed receipts and startup models
+on:
+  push:
+    branches: [ci/atto-indexed-receipts-and-startup-models-20261205]
+    paths: ['.github/workflows/atto-indexed-receipts-and-startup-models.yml']
+permissions: {}
+jobs:
+  replay:
+    name: conformance ${{ matrix.pr }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 1257
+            head: 5e0babf503d79da24dd373ee28384d2acb32c56f
+            tree: 623da7c95c017a0eadad36bf6c746d97c11da7c5
+            workflow: .github/workflows/indexed-continuation-receipt.yml
+            blob: e903ed14efe7c0f170689486f5874c0513eca295
+          - pr: 1259
+            head: b06455d95774966f2314f3ca576a1e65d5f41612
+            tree: 3c910bc1f13218f8f346c250a202967c6897021a
+            workflow: .github/workflows/carrier-startup-rollback-induction.yml
+            blob: 0695b2b48665bb675568d138bf638d0023438fb3
+          - pr: 1256
+            head: 567b9d4f70035b63b0b13f966488302b552df39f
+            tree: 349e120e5892d8f2ed355169c099e38db92421fa
+            workflow: .github/workflows/continuation-snapshot-saturation.yml
+            blob: 68b33535725e0a165da70e0baba8d33203f71f9f
+    env:
+      EXPECTED_HEAD: ${{ matrix.head }}
+      EXPECTED_TREE: ${{ matrix.tree }}
+      PROOF_WORKFLOW: ${{ matrix.workflow }}
+      WORKFLOW_BLOB: ${{ matrix.blob }}
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Verify the public Git commit, tree and source workflow
+        run: |
+          set -euo pipefail
+          git init -q source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git -C source checkout --detach --quiet FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git -C source hash-object "$PROOF_WORKFLOW")" = "$WORKFLOW_BLOB"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          git -C source fsck --full --strict
+      - name: Install Z3 for SMT proof jobs
+        if: matrix.pr != 1256
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+      - name: Execute proof and mutation controls for PR 1257
+        if: matrix.pr == 1257
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/IndexedContinuationReceipt.smt2)" = b7fc56e0641813011d36d90b73f9a4dc54397ab4
+          test "$(git hash-object verification/formal/indexed_continuation_receipt.py)" = 5548ded47d5ba644de098ff5dd174911750f31a1
+          z3 --version
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          model = Path('formal/IndexedContinuationReceipt.smt2').read_text()
+          expected = ['unsat'] * 18 + ['sat'] * 6
+          def require(ok, message):
+              if not ok: raise RuntimeError(message)
+          def solve(s):
+              r = subprocess.run(['z3', '-in'], input=s, text=True, capture_output=True, timeout=60, check=True)
+              out = r.stdout.splitlines()
+              require(not r.stderr and len(out) == 24 and all(x in ('sat','unsat') for x in out), str(r))
+              return out
+          require(solve(model) == expected, 'baseline')
+          print('INDEXED_SMT_PASS 18 UNSAT 6 SAT')
+          for label,old,new,q in [
+              ('cross_slot','(= token-slot idx) ','',7),
+              ('stale_generation','(= token-slot idx) (= token-gen (select g idx))','(= token-slot idx) true',8),
+              ('wrong_owner','(= token-owner (select o idx)) (= caller (select o idx))))','true))',9),
+              ('capacity_bypass','(< busy cap)','true',14),
+              ('early_refund','(ite retire (store p idx 2)','(ite retire (store p idx 0)',10),
+              ('reopen_exhausted','(ite (= (select g idx) limit) 3 0)','0',12),
+              ('wrong_prefix','(> i idx)) delta','(>= i idx)) delta',2),
+              ('generation_reset','(store g idx (+ (select g idx) 1))','(store g idx 0)',17)
+          ]:
+              require(model.count(old)==1, label + ': ambiguous mutation')
+              require(solve(model.replace(old,new,1))[q-1]=='sat', label + ': survived')
+              print('INDEXED_MUTANT_DETECTED',label,q)
+          PY
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 60s python3 verification/formal/indexed_continuation_receipt.py > "$scratch/normal"
+          timeout 60s python3 -O verification/formal/indexed_continuation_receipt.py > "$scratch/optimized"
+          diff -u "$scratch/normal" "$scratch/optimized"
+          cat "$scratch/normal"
+          grep -Fx "BOUNDED_PASS 18 {'accepted': 2624, 'closed_settlement': 396, 'foreign_slot_denied': 2352, 'stale_denied': 1400, 'states': 1288, 'transitions': 1641748}" "$scratch/normal"
+          for m in capacity slot generation owner early_refund; do
+            test "$(grep -c "^MUTANT_DETECTED $m " "$scratch/normal")" = 1
+          done
+          test "$(wc -l < "$scratch/normal")" = 6
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo INDEXED_CONTINUATION_REFERENCE_PASS_ATOMIC_ONLY
+      - name: Execute proof and mutation controls for PR 1259
+        if: matrix.pr == 1259
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/CarrierStartupRollbackInduction.smt2)" = b4df6c743ec40af2c4eb038db8aef5c854adec4f
+          z3 -version
+          timeout 60s z3 -smt2 formal/CarrierStartupRollbackInduction.smt2 2> "$RUNNER_TEMP/startup-induction-errors" | tee "$RUNNER_TEMP/startup-induction-results"
+          test ! -s "$RUNNER_TEMP/startup-induction-errors"
+          { for i in {1..8}; do echo unsat; done; for i in {1..8}; do echo sat; done; } > "$RUNNER_TEMP/startup-induction-expected"
+          diff -u "$RUNNER_TEMP/startup-induction-expected" "$RUNNER_TEMP/startup-induction-results"
+          test "$(git hash-object verification/carrier_startup_rollback_mutations.py)" = b815659c393d08fb87324147fb544e889f5d66a0
+          python3 verification/carrier_startup_rollback_mutations.py
+          python3 -O verification/carrier_startup_rollback_mutations.py
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+      - name: Execute proof and mutation controls for PR 1256
+        if: matrix.pr == 1256
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/continuation-snapshot-saturation.mjs)" = e5303e1d0a9a72c9b80ffe558c45557ba63fc1fb
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node --version
+          timeout 60s node formal/continuation-snapshot-saturation.mjs > "$RUNNER_TEMP/saturation.json" 2> "$RUNNER_TEMP/saturation.err"
+          test ! -s "$RUNNER_TEMP/saturation.err"
+          node --input-type=module - "$RUNNER_TEMP/saturation.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const x=JSON.parse(readFileSync(process.argv[2],'utf8'));
+          assert.deepEqual(x.summary,{profiles:15,states:1529,attempts:13761,edges:4458,witness:{saturatedDrain:true,staleDenial:true,closedDrain:true,exhaustionDenial:true},mutants:6});
+          assert.deepEqual(x.counterexamples.map(v=>v.mutant),['wrap','allow-saturated','stale-version','ignore-close','early-refund','block-drain']);
+          for(const v of x.counterexamples) assert.ok(v.trace.length>0 && v.err);
+          console.log('SNAPSHOT_SATURATION_PASS 15 PROFILES 1529 STATES 13761 ATTEMPTS 6 MUTANTS ABSTRACT_ONLY');
+          JS
+          git diff --exit-code HEAD --
