@@ -1,0 +1,140 @@
+name: Atto queue and runtime qualification
+on:
+  push:
+    branches: [ci/atto-queue-runtime-qualification-20261204]
+    paths: ['.github/workflows/atto-queue-runtime-qualification.yml']
+permissions: {}
+jobs:
+  qualification:
+    name: ${{ matrix.lane }} (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: durable-queue
+            mode: rust
+            repo: atto-source.wasm
+            head: debd0238e65de79ba7910689870d775928daf236
+            tree: 0587bd64b5badefa0e914197d9d95f9e3511e0f4
+          - lane: cancellation
+            mode: gcc
+            repo: atto-source.llvm
+            head: 2c0ddbc764fb7fef2a5e7194bec932a2beb54e0c
+            tree: 08ef8262fb601626c6a96ec10211f3002c30d1b0
+          - lane: cancellation
+            mode: clang
+            repo: atto-source.llvm
+            head: 2c0ddbc764fb7fef2a5e7194bec932a2beb54e0c
+            tree: 08ef8262fb601626c6a96ec10211f3002c30d1b0
+          - lane: stdio
+            mode: rust
+            repo: atto-source.rs
+            head: 91d7451a17f3c3c8a43624b0fc87950ecbfd100d
+            tree: 39fbe7f6d653c457bd9187eb6207c77718f77569
+          - lane: cleanup-reference
+            mode: gcc
+            repo: atto-common-source
+            head: b4c294c39a3352f3e50e003cba481622bbb203ac
+            tree: 2ac70890a0cd768ff5255a9738debb24c0b45dd3
+          - lane: cleanup-reference
+            mode: clang
+            repo: atto-common-source
+            head: b4c294c39a3352f3e50e003cba481622bbb203ac
+            tree: 2ac70890a0cd768ff5255a9738debb24c0b45dd3
+          - lane: shared-arena
+            mode: gcc
+            repo: atto-source.llvm
+            head: 295ac2df7efe04d15b311af33353434c48974d82
+            tree: 5adee3c6958e759023a95a7b42821b7050261045
+          - lane: shared-arena
+            mode: clang
+            repo: atto-source.llvm
+            head: 295ac2df7efe04d15b311af33353434c48974d82
+            tree: 5adee3c6958e759023a95a7b42821b7050261045
+    env:
+      REPO: ${{ matrix.repo }}
+      SOURCE_HEAD: ${{ matrix.head }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      LANE: ${{ matrix.lane }}
+      MODE: ${{ matrix.mode }}
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Fetch and verify public source tree
+        run: |
+          set -euo pipefail
+          [[ "$REPO" =~ ^atto-[a-z.-]+$ ]]
+          [[ "$SOURCE_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+          git init -q source
+          git -C source -c credential.helper= fetch -q --no-tags --depth=1 "https://github.com/atto-lang/$REPO.git" "$SOURCE_HEAD"
+          git -C source -c advice.detachedHead=false checkout --detach -q FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          git -C source fsck --full --strict
+          git -C source log -1 --format='EXECUTED_SOURCE_HEAD_TREE %H %T'
+      - name: Execute the focused tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          cd -- "$GITHUB_WORKSPACE/source"
+          cc=g++
+          if [[ "$MODE" == clang ]]; then cc=clang++; fi
+          verify() {
+            local path="$1"
+            test "$(git hash-object "$path")" = "$(git rev-parse "HEAD:$path")"
+          }
+          sanitizer=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie)
+          warnings=(-Wall -Wextra -Werror)
+          case "$LANE" in
+            durable-queue)
+              path=aot-host/run/src/durable_lock_queues.rs
+              verify "$path"
+              test "$(git hash-object "$path")" = d27d8e841024b1cc6abbf02ecd749ea6420d7818
+              rustc --version
+              for opt in 0 3; do
+                rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" "$path" -o "$RUNNER_TEMP/queue"
+                timeout 100 "$RUNNER_TEMP/queue" --nocapture | tee "$RUNNER_TEMP/queue.log"
+                grep -E '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/queue.log"
+              done
+              ;;
+            cancellation)
+              path=tests/native_task_cancellation_test.cpp
+              verify "$path"
+              verify src/main/cpp/oreslang/runtime/TaskCancellation.hpp
+              grep -F 'registration_identity_exhaustion();' "$path"
+              "$cc" -std=c++17 -O1 -g "${warnings[@]}" -pthread "${sanitizer[@]}" -Isrc/main/cpp "$path" -o "$RUNNER_TEMP/cancel"
+              timeout 90 "$RUNNER_TEMP/cancel"
+              ;;
+            stdio)
+              path=src/buffered_stdio.rs
+              verify "$path"
+              test "$(git hash-object "$path")" = 294fa5e1f12dfac1de5008c5c020a4c1748ed938
+              rustc --version
+              for opt in 0 3; do
+                rustc --edition=2021 --test -D warnings -C overflow-checks=yes -C opt-level="$opt" "$path" -o "$RUNNER_TEMP/stdio"
+                timeout 120 "$RUNNER_TEMP/stdio" --nocapture | tee "$RUNNER_TEMP/stdio.log"
+                grep -E '^test result: ok\. 16 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/stdio.log"
+              done
+              ;;
+            cleanup-reference)
+              path=reference/cleanup_owned_capture_reference.cpp
+              verify "$path"
+              "$cc" -std=c++20 -O1 -g "${warnings[@]}" "${sanitizer[@]}" "$path" -o "$RUNNER_TEMP/capture"
+              timeout 60 "$RUNNER_TEMP/capture" | tee "$RUNNER_TEMP/capture.log"
+              grep -Fx 'scenarios=160 partial=96 committed_second=64 destructors=640 invokes=384 denials=800 allocator_controls=2 unexpected_new=0' "$RUNNER_TEMP/capture.log"
+              ;;
+            shared-arena)
+              path=tests/native_shared_domain_arena_test.cpp
+              verify "$path"
+              test "$(git hash-object "$path")" = f7421fa12dd0462604233568dc53e4952b090c4d
+              "$cc" -std=c++20 -O1 -g "${warnings[@]}" -pthread "${sanitizer[@]}" -Isrc/main/cpp "$path" -o "$RUNNER_TEMP/arena"
+              timeout 90 "$RUNNER_TEMP/arena" | tee "$RUNNER_TEMP/arena.log"
+              grep -F 'shared domain arena tests passed' "$RUNNER_TEMP/arena.log"
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'
