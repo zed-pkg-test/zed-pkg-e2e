@@ -1,0 +1,30 @@
+name: Atto public SQLite document crash qualification
+on:
+  push:
+    branches: ['ci/atto-document-crash-621a35fb-20261205']
+    paths: ['.github/workflows/atto-document-crash-621a35fb.yml']
+permissions:
+  contents: read
+jobs:
+  crash-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Fetch public exact head and execute real process kills
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/conformance"
+          cd "$RUNNER_TEMP/conformance"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 621a35fb833f438782d515d552be2373d7a466e1
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 621a35fb833f438782d515d552be2373d7a466e1
+          git rev-parse HEAD^{tree}
+          test "$(git hash-object verification/theatre-durable/shared-document-sqlite-crash-v1.mjs)" = 841e55e2dd9d36c8d36773d3ab9a9441d12416e6
+          node --version
+          node --experimental-sqlite verification/theatre-durable/shared-document-sqlite-crash-v1.mjs | tee "$RUNNER_TEMP/crash.log"
+          grep -Fx 'DOCUMENT_SQLITE_HOST_PASS|checks=76|guest_atto=0' "$RUNNER_TEMP/crash.log"
