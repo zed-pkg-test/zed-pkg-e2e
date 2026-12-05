@@ -1,0 +1,35 @@
+name: Atto public keyed placement identity qualification
+on:
+  push:
+    branches: ['ci/atto-theatre-identity-6c780e19-20261205']
+    paths: ['.github/workflows/atto-theatre-identity-6c780e19.yml']
+permissions:
+  contents: read
+jobs:
+  host-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Exact integration source and independent reference tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/conformance"
+          cd "$RUNNER_TEMP/conformance"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 6c780e194fe30b72e7b94ebd26da62d2106fc6dd
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6c780e194fe30b72e7b94ebd26da62d2106fc6dd
+          test "$(git rev-parse HEAD^{tree})" = b0e406594f7aba5a8dec3d6f5565bcdc86e84903
+          node --version
+          node --experimental-sqlite --test tests/atto-theater-keyed-placement-v1.test.mjs tests/atto-theatre-module-targets-v1.test.mjs tests/atto-theatre-actor-id-goldens.test.mjs tests/atto-theatre-shard-index-v1.test.mjs reference/persistence-sidecar/identity.test.mjs reference/persistence-sidecar/identity-sidecar.test.mjs reference/persistence-sidecar/sidecar.test.mjs
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/theatre-u64-reference.c -o "$RUNNER_TEMP/theatre-gcc"
+          "$RUNNER_TEMP/theatre-gcc"
+          clang -std=c11 -Wall -Wextra -Werror -O2 -fsanitize=undefined,unsigned-integer-overflow -fno-sanitize-recover=all tests/theatre-u64-reference.c -o "$RUNNER_TEMP/theatre-clang"
+          "$RUNNER_TEMP/theatre-clang"
+          javac -d "$RUNNER_TEMP" tests/TheatreU64.java
+          java -cp "$RUNNER_TEMP" TheatreU64
+          echo THEATRE_HOST_REFERENCE_PASS_GUEST_NOT_EXECUTED
