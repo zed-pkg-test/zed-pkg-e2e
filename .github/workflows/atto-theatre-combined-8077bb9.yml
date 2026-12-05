@@ -1,0 +1,48 @@
+name: Atto public combined Theatre proposal qualification
+on:
+  push:
+    branches: ['ci/atto-theatre-combined-8077bb9-20261205']
+    paths: ['.github/workflows/atto-theatre-combined-8077bb9.yml']
+permissions:
+  contents: read
+jobs:
+  combined-host-proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify integrated public proposal and execute its host tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/spec"
+          cd "$RUNNER_TEMP/spec"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git 8077bb9aaa3b536abb8f1f931d265987a8870c90
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 8077bb9aaa3b536abb8f1f931d265987a8870c90
+          test "$(git rev-parse HEAD^{tree})" = 9a36abbbc611e050092591615241c2dee8597cda
+          node --version
+          for f in tests/theatre-durable-{timer,wake-reservation,activation-generation,outbox,retention,snapshot-horizon,producer-progress,compaction}-v1-model.mjs tests/theatre-durable-journal-truncation-v2-model.mjs tests/theatre-shared-document-{revision,multiproducer,outbox,subscriber}-v1-model.mjs; do
+            echo "EXECUTING $f"
+            timeout 60s node "$f"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          proof() {
+            echo "EXECUTING $1"
+            timeout 60s z3 -smt2 "$1" > "$RUNNER_TEMP/proof.txt"
+            cat "$RUNNER_TEMP/proof.txt"
+            test "$(grep -cx unsat "$RUNNER_TEMP/proof.txt")" -eq "$2"
+            test "$(grep -cx sat "$RUNNER_TEMP/proof.txt")" -eq "$3"
+            test "$(wc -l < "$RUNNER_TEMP/proof.txt")" -eq "$(($2+$3))"
+          }
+          proof tests/theatre-durable-activation-lifecycle-v1.smt2 12 4
+          proof tests/theatre-durable-journal-reclamation-v2.smt2 10 3
+          proof tests/theatre-durable-lost-reply-v1.smt2 9 4
+          proof tests/theatre-durable-quota-accounting-v1.smt2 7 4
+          proof tests/theatre-durable-wake-reservation-inductive-v1.smt2 8 4
+          proof tests/theatre-durable-retained-bytes-v1.smt2 8 3
+          proof tests/theatre-durable-timer-receipt-reservation-v1.smt2 5 3
+          proof tests/theatre-shared-document-inductive-v1.smt2 10 10
+          echo COMBINED_THEATRE_HOST_PASS_GUEST_NOT_EXECUTED
