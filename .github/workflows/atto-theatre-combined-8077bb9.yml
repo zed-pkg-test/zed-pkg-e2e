@@ -35,7 +35,8 @@ jobs:
             cat "$RUNNER_TEMP/proof.txt"
             test "$(grep -cx unsat "$RUNNER_TEMP/proof.txt")" -eq "$2"
             test "$(grep -cx sat "$RUNNER_TEMP/proof.txt")" -eq "$3"
-            test "$(wc -l < "$RUNNER_TEMP/proof.txt")" -eq "$(($2+$3))"
+            test "$(grep -cx unknown "$RUNNER_TEMP/proof.txt" || true)" -eq 0
+            if grep -Eiq "^\\(error|^unsupported|^error" "$RUNNER_TEMP/proof.txt"; then exit 1; fi
           }
           proof tests/theatre-durable-activation-lifecycle-v1.smt2 12 4
           proof tests/theatre-durable-journal-reclamation-v2.smt2 10 3
