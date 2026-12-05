@@ -20,10 +20,10 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init "$RUNNER_TEMP/conformance"
           cd "$RUNNER_TEMP/conformance"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git e53da50327ed94353814569089def8805d87f46d
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git e7c3826e8e53ec9a217249ce52a6b1cea01b61c6
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = e53da50327ed94353814569089def8805d87f46d
-          git rev-parse HEAD^{tree}
+          test "$(git rev-parse HEAD)" = e7c3826e8e53ec9a217249ce52a6b1cea01b61c6
+          test "$(git rev-parse HEAD^{tree})" = 33bcc99ab2f99663ad8bb845dee25cfade3fe02d
           test "$(git hash-object verification/theatre-durable/shared-document-sqlite-crash-v1.mjs)" = 841e55e2dd9d36c8d36773d3ab9a9441d12416e6
           node --version
           node --experimental-sqlite verification/theatre-durable/shared-document-sqlite-crash-v1.mjs | tee "$RUNNER_TEMP/crash.log"
