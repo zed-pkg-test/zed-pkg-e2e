@@ -1,0 +1,33 @@
+name: Atto public document formal qualification
+on:
+  push:
+    branches: ['ci/atto-document-smt-d915746f-20261205']
+    paths: ['.github/workflows/atto-document-smt-d915746f.yml']
+permissions:
+  contents: read
+jobs:
+  document-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Fetch exact public revision and verify both model blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/atto-spec"
+          cd "$RUNNER_TEMP/atto-spec"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git d915746fca3609a799032dee7258a4bb32b0465c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = d915746fca3609a799032dee7258a4bb32b0465c
+          git rev-parse HEAD^{tree}
+          test "$(git hash-object tests/theatre-shared-document-revision-v1-model.mjs)" = 945fa79e779f20138d7e0cbcbd631a18b820c88d
+          test "$(git hash-object tests/theatre-shared-document-inductive-v1.smt2)" = 51e1d1844a95613f1ec97e22af7046ed6cc8e69a
+          node tests/theatre-shared-document-revision-v1-model.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 tests/theatre-shared-document-inductive-v1.smt2 > "$RUNNER_TEMP/proof.txt"
+          cat "$RUNNER_TEMP/proof.txt"
+          test "$(paste -sd ' ' "$RUNNER_TEMP/proof.txt")" = 'unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat'
+          echo HOST_ONLY_GUEST_NOT_EXECUTED
