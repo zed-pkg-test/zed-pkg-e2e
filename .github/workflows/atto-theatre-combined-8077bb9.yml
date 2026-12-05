@@ -17,12 +17,16 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init "$RUNNER_TEMP/spec"
           cd "$RUNNER_TEMP/spec"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git 8077bb9aaa3b536abb8f1f931d265987a8870c90
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git afc6c0229e60c0b1dfb36bf1df41535889477772
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = 8077bb9aaa3b536abb8f1f931d265987a8870c90
-          test "$(git rev-parse HEAD^{tree})" = 9a36abbbc611e050092591615241c2dee8597cda
+          test "$(git rev-parse HEAD)" = afc6c0229e60c0b1dfb36bf1df41535889477772
+          test "$(git rev-parse HEAD^{tree})" = 4ee9cd06eb86d924e5be2c9d10879467b909fed6
           node --version
           for f in tests/theatre-durable-{timer,wake-reservation,activation-generation,outbox,retention,snapshot-horizon,producer-progress,compaction}-v1-model.mjs tests/theatre-durable-journal-truncation-v2-model.mjs tests/theatre-shared-document-{revision,multiproducer,outbox,subscriber}-v1-model.mjs; do
+            echo "EXECUTING $f"
+            timeout 60s node "$f"
+          done
+          for f in tests/theater-{keyed-placement,keyed-local-lifecycle,sharded-rate-limit,durable-commit,registered-slot,atomic-try-publish,multikey-shard}-v1-model.mjs; do
             echo "EXECUTING $f"
             timeout 60s node "$f"
           done
@@ -46,4 +50,13 @@ jobs:
           proof tests/theatre-durable-retained-bytes-v1.smt2 8 3
           proof tests/theatre-durable-timer-receipt-reservation-v1.smt2 5 3
           proof tests/theatre-shared-document-inductive-v1.smt2 10 10
+          proof tests/theater-oaid-digest-framing.smt2 3 1
+          proof tests/theater-oaid-encoder-commit.smt2 3 1
+          proof tests/theater-oaid-framing.smt2 3 3
+          proof tests/theater-oaid-length-budget.smt2 3 2
+          proof tests/theater-oaid-utf8-scalar.smt2 3 2
+          proof tests/theater-rate-limit-invariants.smt2 5 2
+          proof tests/theater-rate-limit-u64.smt2 4 2
+          proof tests/theater-registry-accounting.smt2 3 3
+          proof tests/theater-shard-index-v1.smt2 3 2
           echo COMBINED_THEATRE_HOST_PASS_GUEST_NOT_EXECUTED
