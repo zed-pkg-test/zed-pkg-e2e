@@ -17,13 +17,15 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init "$RUNNER_TEMP/atto-spec"
           cd "$RUNNER_TEMP/atto-spec"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git c798e7a11fae4b8c4168f4a2b5fec5d40816da04
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-spec.git 1fba2f5905071560032b9bb9d17c0c408dc3f41f
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = c798e7a11fae4b8c4168f4a2b5fec5d40816da04
+          test "$(git rev-parse HEAD)" = 1fba2f5905071560032b9bb9d17c0c408dc3f41f
           git rev-parse HEAD^{tree}
           test "$(git hash-object tests/theatre-shared-document-revision-v1-model.mjs)" = 945fa79e779f20138d7e0cbcbd631a18b820c88d
           test "$(git hash-object tests/theatre-shared-document-inductive-v1.smt2)" = 7c9f137832a573f772c69859d41c5c118b91bc38
           node tests/theatre-shared-document-revision-v1-model.mjs
+          test "$(git hash-object tests/theatre-shared-document-multiproducer-v1-model.mjs)" = 3f1fa645d82d1f620b11c5f43f604d95866f5762
+          node tests/theatre-shared-document-multiproducer-v1-model.mjs
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends z3
           z3 --version
