@@ -20,10 +20,10 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init "$RUNNER_TEMP/conformance"
           cd "$RUNNER_TEMP/conformance"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 6c780e194fe30b72e7b94ebd26da62d2106fc6dd
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 735b9b8efb0742d0f4ba3ae8e26d077f44787e20
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = 6c780e194fe30b72e7b94ebd26da62d2106fc6dd
-          test "$(git rev-parse HEAD^{tree})" = b0e406594f7aba5a8dec3d6f5565bcdc86e84903
+          test "$(git rev-parse HEAD)" = 735b9b8efb0742d0f4ba3ae8e26d077f44787e20
+          test "$(git rev-parse HEAD^{tree})" = 49b305910ee77220cf9aaa762d1d355d89e00af7
           node --version
           node --experimental-sqlite --test tests/atto-theater-keyed-placement-v1.test.mjs tests/atto-theatre-module-targets-v1.test.mjs tests/atto-theatre-actor-id-goldens.test.mjs tests/atto-theatre-shard-index-v1.test.mjs reference/persistence-sidecar/identity.test.mjs reference/persistence-sidecar/identity-sidecar.test.mjs reference/persistence-sidecar/sidecar.test.mjs
           gcc -std=c11 -Wall -Wextra -Werror -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/theatre-u64-reference.c -o "$RUNNER_TEMP/theatre-gcc"
