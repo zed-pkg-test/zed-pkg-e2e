@@ -1,7 +1,7 @@
 name: Atto receipt v2 public qualification
 on:
   push:
-    branches: ['ci/atto-borrow-receipt-v2-20261210']
+    branches: ['ci/atto-borrow-receipt-v2-20261210-reconciled']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,20 +14,20 @@ jobs:
       matrix:
         include:
           - backend: cranelift
-            head: 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
-            tree: 3b99d33b544a52e32e9b7de8ad79d6cd64d16921
+            head: 5a926af9c8a4a4b410cae2b445598bfe8d6d7942
+            tree: 83140ad9e2a4a213ea5725d77dd98b4cf46237a6
           - backend: net
-            head: 7eb6e7fecc6f5673bcc4c71764b6b6dae8dacc3e
-            tree: 6a312fc2bdf64258269af37bef74eb68e8be1d90
+            head: 1fe7816373fbf668bbde2bcb3b8d7383d5f02dc4
+            tree: 70cdb1b507464234cfc81a91e2a3bfc941d14ccf
           - backend: llvm
-            head: 74a05511d98c544a88a5032eade8063c6a93e052
-            tree: 8c045a1a8c0b6580ef974cd37b5c04993c8667b1
+            head: 72530d7fe98c421b5ec7ef445e45da32c780b4c6
+            tree: 34aed28da8f8739fe08f8f85c8bd583edfedb6c4
           - backend: forge
-            head: e2cc152eaf63eadc8d55343f411b728fd8142396
-            tree: 40dc2406213967f87d7d72825a1549dcd02c0dce
+            head: 3235103a6d2e5da8c0c185b0754b678230f43ddf
+            tree: c504ec86c1665e072f93fab6720173c9822a4b6c
           - backend: java
-            head: ea0c57546dee1b0f229ff89d50d00dc0c5ba9435
-            tree: 893ca02e4fa740db6f9ea7a6d49a5a9130206c9c
+            head: ce9201d22210d1382c7dac513ebef99ac9c148f4
+            tree: 9bafefe3a53f0bfd7dea54bafa3646dfb9e91e4f
     steps:
       - name: Verify exact public source snapshot
         env:
@@ -73,10 +73,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 5a926af9c8a4a4b410cae2b445598bfe8d6d7942
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = 3b99d33b544a52e32e9b7de8ad79d6cd64d16921
+          test "$(git -C source rev-parse HEAD)" = 5a926af9c8a4a4b410cae2b445598bfe8d6d7942
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 83140ad9e2a4a213ea5725d77dd98b4cf46237a6
           test "$(git -C source hash-object tests/borrow_admission.rs)" = ec738c16b5c04782130375cc31bf03e8ecc41ae5
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
       - name: Actual stage-zero compiler rejection and scalar guest
