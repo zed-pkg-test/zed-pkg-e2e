@@ -16,17 +16,35 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-format.git 4859299f9ecad1b8e0ed43d9b93c6606ede2c408
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-format.git c42ac8723f5179cb5c0ea96d2222252209c1c7cc
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 4859299f9ecad1b8e0ed43d9b93c6606ede2c408
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = 86b40724f1d67bc16f42db4dc4a36e67bc3f589e
+          test "$(git -C source rev-parse HEAD)" = c42ac8723f5179cb5c0ea96d2222252209c1c7cc
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = efe875ea26e855fa3ff685397b1c3a955ce15687
       - name: Execute Rust formatter regressions
         working-directory: source
         run: |
           set -euo pipefail
           rustc --version
           cargo --version
-          cargo test --locked --all-targets
+          cargo test --locked --all-targets --no-fail-fast
       - name: Execute Node formatter contract regressions
         working-directory: source
         run: node --test tests/*.test.mjs
+  ownership-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public conformance model and verify identities
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 7b5062d0397d101523221d9cf3b5d17960b7fa08
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 7b5062d0397d101523221d9cf3b5d17960b7fa08
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = a726e73cc410f0e2c382bb0ad22169e901a53c41
+          test "$(git -C source hash-object formal/OwnershipBangAliasOrderedAdmissionV1.mjs)" = 4b962bf15789d5bd709aaf93e7013f69e7011413
+      - name: Execute actual model-only differential and mutation tests
+        working-directory: source
+        run: node formal/OwnershipBangAliasOrderedAdmissionV1.mjs
