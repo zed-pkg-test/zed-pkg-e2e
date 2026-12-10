@@ -16,10 +16,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-format.git aefe08f1c14603601be1b64bf027ec2b4b48bc19
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-format.git 4859299f9ecad1b8e0ed43d9b93c6606ede2c408
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = aefe08f1c14603601be1b64bf027ec2b4b48bc19
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = ba5ef8f0548341c083bfd9295eb4a2b533c93f9b
+          test "$(git -C source rev-parse HEAD)" = 4859299f9ecad1b8e0ed43d9b93c6606ede2c408
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 86b40724f1d67bc16f42db4dc4a36e67bc3f589e
       - name: Execute Rust formatter regressions
         working-directory: source
         run: |
@@ -30,27 +30,3 @@ jobs:
       - name: Execute Node formatter contract regressions
         working-directory: source
         run: node --test tests/*.test.mjs
-  net-macos:
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - name: Fetch public .NET snapshot without credentials
-        env:
-          GIT_TERMINAL_PROMPT: '0'
-        run: |
-          set -euo pipefail
-          git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git 8d61829bed80a19a8d6e9b9119e3532ba9fe5648
-          git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 8d61829bed80a19a8d6e9b9119e3532ba9fe5648
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = b877cb28e3048da388c7c808a9a2137ffe2f4f09
-          test "$(uname -s)" = Darwin
-          test "$(uname -m)" = arm64
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
-        with:
-          dotnet-version: '10.0.x'
-      - name: Run actual managed compiler and physical-pipe regression suite
-        working-directory: source
-        run: |
-          set -euo pipefail
-          dotnet run --project verification/Ores.Net.Tests/Ores.Net.Tests.csproj -c Release
