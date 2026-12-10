@@ -1,0 +1,84 @@
+name: Atto receipt v2 public qualification
+on:
+  push:
+    branches: ['ci/atto-borrow-receipt-v2-20261210']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  receipts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: cranelift
+            head: 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
+            tree: 3b99d33b544a52e32e9b7de8ad79d6cd64d16921
+          - backend: net
+            head: 7eb6e7fecc6f5673bcc4c71764b6b6dae8dacc3e
+            tree: 6a312fc2bdf64258269af37bef74eb68e8be1d90
+          - backend: llvm
+            head: 74a05511d98c544a88a5032eade8063c6a93e052
+            tree: 8c045a1a8c0b6580ef974cd37b5c04993c8667b1
+          - backend: forge
+            head: e2cc152eaf63eadc8d55343f411b728fd8142396
+            tree: 40dc2406213967f87d7d72825a1549dcd02c0dce
+          - backend: java
+            head: ea0c57546dee1b0f229ff89d50d00dc0c5ba9435
+            tree: 893ca02e4fa740db6f9ea7a6d49a5a9130206c9c
+    steps:
+      - name: Verify exact public source snapshot
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          BACKEND: ${{ matrix.backend }}
+          HEAD_SHA: ${{ matrix.head }}
+          TREE_SHA: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$BACKEND.git" "$HEAD_SHA"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$TREE_SHA"
+      - name: Verify and execute host-only contract
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/borrow-admission-executable-v1.mjs)" = dbcb74497e35cc77e1a5841404eb0a6a311edeb6
+          test "$(git hash-object tests/borrow-admission-harness-output.test.mjs)" = 3349ef9e450ed4587359deb4efeeb1dbedb104e1
+          test "$(git hash-object tests/borrow-admission-output-v1.mjs)" = ac3aefc33f1256be053c229f7f2107eb64ef73f0
+          test "$(git hash-object tests/borrow-admission-output-v1.test.mjs)" = bc605508d8abd583eb1b3456c18e0d47d22a1573
+          node tests/borrow-admission-executable-v1.mjs --self-test
+          node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+          git diff --exit-code HEAD --
+      - name: Install Z3
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+      - name: Execute exact abstract proof
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/BorrowReceiptScope.smt2)" = 5b479954854cce776c8ed4ef3f3570d1bdd43f7a
+          z3 --version
+          timeout 60s z3 -smt2 formal/BorrowReceiptScope.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          cat "$RUNNER_TEMP/proof.out"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat | diff -u - "$RUNNER_TEMP/proof.out"
+  cranelift-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify pinned public compiler and actual integration test
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 1b9d24ea62b4c4c63a1af53aca557f78f4817b9e
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 3b99d33b544a52e32e9b7de8ad79d6cd64d16921
+          test "$(git -C source hash-object tests/borrow_admission.rs)" = ec738c16b5c04782130375cc31bf03e8ecc41ae5
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+      - name: Actual stage-zero compiler rejection and scalar guest
+        working-directory: source
+        run: cargo test --locked --test borrow_admission -- --nocapture
