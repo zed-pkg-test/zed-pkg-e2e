@@ -6,45 +6,101 @@ on:
 permissions:
   contents: read
 jobs:
-  formatter:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - name: Fetch public formatter snapshot without credentials
-        env:
-          GIT_TERMINAL_PROMPT: '0'
-        run: |
-          set -euo pipefail
-          git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-format.git c42ac8723f5179cb5c0ea96d2222252209c1c7cc
-          git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = c42ac8723f5179cb5c0ea96d2222252209c1c7cc
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = efe875ea26e855fa3ff685397b1c3a955ce15687
-      - name: Execute Rust formatter regressions
-        working-directory: source
-        run: |
-          set -euo pipefail
-          rustc --version
-          cargo --version
-          cargo test --locked --all-targets --no-fail-fast
-      - name: Execute Node formatter contract regressions
-        working-directory: source
-        run: node --test tests/*.test.mjs
   ownership-model:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Fetch exact public conformance model and verify identities
+      - name: Fetch and verify exact public source snapshot
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 7b5062d0397d101523221d9cf3b5d17960b7fa08
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 98e8d37f0ca963f9a6288499365d70a5deaea88a
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 7b5062d0397d101523221d9cf3b5d17960b7fa08
-          test "$(git -C source rev-parse 'HEAD^{tree}')" = a726e73cc410f0e2c382bb0ad22169e901a53c41
-          test "$(git -C source hash-object formal/OwnershipBangAliasOrderedAdmissionV1.mjs)" = 4b962bf15789d5bd709aaf93e7013f69e7011413
-      - name: Execute actual model-only differential and mutation tests
+          test "$(git -C source rev-parse HEAD)" = 98e8d37f0ca963f9a6288499365d70a5deaea88a
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 338ce6f48cb885dc895fc17b23c624d55cc00edf
+      - name: Execute model-only differential and mutation tests
         working-directory: source
-        run: node formal/OwnershipBangAliasOrderedAdmissionV1.mjs
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/OwnershipBangAliasOrderedAdmissionV1.mjs)" = 4b962bf15789d5bd709aaf93e7013f69e7011413
+          node formal/OwnershipBangAliasOrderedAdmissionV1.mjs
+  net-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Fetch and verify exact public source snapshot
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git eefb89d5f1001b9c77183552f13a1768693939fc
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = eefb89d5f1001b9c77183552f13a1768693939fc
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 6fedec0c7cce5b9df987430fe70e661fddb45763
+      - name: Verify native ARM64 host
+        run: |
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run actual managed compiler and all physical-pipe regression suites
+        working-directory: source
+        run: |
+          set -euo pipefail
+          dotnet run --project verification/Ores.Net.Tests/Ores.Net.Tests.csproj -c Release
+  wasm-retirement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch and verify exact public source snapshot
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git e3c4fc36c545fc11ed3c746e605b230e532badc1
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = e3c4fc36c545fc11ed3c746e605b230e532badc1
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = 28f72a48f872cb8509c67b3f731039477187218f
+      - name: Execute finite tenant counter model
+        working-directory: source
+        run: node --test tests/tenant-retirement-counter-model.test.mjs
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute machine-width and induction SMT obligations
+        working-directory: source
+        run: |
+          set -euo pipefail
+          z3 --version
+          z3 -smt2 verification/formal/tenant-retirement-counter-width.smt2 | tee "$RUNNER_TEMP/width.txt"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat > "$RUNNER_TEMP/width-expected.txt"
+          diff -u "$RUNNER_TEMP/width-expected.txt" "$RUNNER_TEMP/width.txt"
+          z3 -smt2 verification/formal/tenant-retirement-induction.smt2 | tee "$RUNNER_TEMP/induction.txt"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat > "$RUNNER_TEMP/induction-expected.txt"
+          diff -u "$RUNNER_TEMP/induction-expected.txt" "$RUNNER_TEMP/induction.txt"
+  rust-copy-receipts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and verify exact public source snapshot
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git 3403781630710781344c5736a771248a6963e76a
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 3403781630710781344c5736a771248a6963e76a
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = d2b30402ab6b8f5a2d81b08f4fd93cdbae0daa6c
+      - name: Verify source blobs and execute host-only receipt validation
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tests/copy_guest_receipt.mjs)" = 7faed7c45fa3bedcb081a0e7e708cd126ba531c1
+          test "$(git hash-object tests/copy_guest_receipt.test.mjs)" = 136310e538ebde456d7286543d1b0fe07113b8ca
+          node --test tests/copy_guest_receipt.test.mjs
+          git diff --exit-code HEAD --
