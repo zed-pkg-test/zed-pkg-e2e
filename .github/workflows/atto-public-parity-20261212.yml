@@ -1,0 +1,117 @@
+name: Public Atto exact-head parity qualification
+on:
+  push:
+    branches: ['ci/atto-public-parity-20261212']
+permissions: {}
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set -euo pipefail
+          printf '%s\n' PUBLIC_SOURCE_FREE_RUNNER_ADMITTED
+          git --version
+          node --version
+  qualify:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: stage-matrix
+            repo: atto-spec
+            head: 1f561d3328cfe0843c5c877d83ae2efa2baceb1e
+            tree: 91d987ac35287622ab02896255d1e7a9655b4dcd
+          - lane: library-profiles
+            repo: atto-common-source
+            head: 8413d93f74507d070d6147a8cf1945ba2b4daf32
+            tree: 19473d20d2e76d83fb09b19bcc975bafc0c8298c
+          - lane: library-provenance
+            repo: atto-common-source
+            head: 21e0227d6eba91692dd317fe63d91a277fb691d2
+            tree: 650b9d7ab87363283f71fdb7d73b4d5abef4a2e9
+          - lane: borrow-proof
+            repo: atto-common-source
+            head: 046fcead7857798c708115627ab2edcffb44a9fd
+            tree: 7ea7d3d6691e4da34e2bcbde82972bfd3bb4893e
+          - lane: rust-guest
+            repo: atto-source.rs
+            head: ee31a3638d21a9bb9fabc856d516bbc1cdec27a4
+            tree: ecf77b2583b54e4054dea4e3bf5287b57142f9ee
+          - lane: llvm-guest
+            repo: atto-source.llvm
+            head: 9b44c857f94774aa5ee7281c6df5e1f98d013815
+            tree: 5b39bc025b03253527829a7197ad61c6bc785410
+    steps:
+      - name: Fetch only publicly accessible exact Git objects without credentials
+        shell: bash
+        env:
+          SOURCE_REPO: ${{ matrix.repo }}
+          SOURCE_HEAD: ${{ matrix.head }}
+          SOURCE_TREE: ${{ matrix.tree }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/${SOURCE_REPO}.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          git -C source status --porcelain
+      - name: Run focused qualification against exact public source
+        working-directory: source
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          case "$LANE" in
+            stage-matrix)
+              node --test tests/compiler-stage-matrix.test.mjs
+              node scripts/compiler-stage-matrix.mjs > "$RUNNER_TEMP/matrix.json"
+              node -e 'const m=require(process.argv[1]); console.log(m.certification,m.counts)' "$RUNNER_TEMP/matrix.json"
+              ;;
+            library-profiles)
+              node --test tests/canonical-stdlib-bytes.test.mjs tests/byte_buffer_source_contract.test.mjs tests/alloc_core_std_source.test.mjs
+              rustc --edition=2021 --test -D warnings tests/stdlib_profiles.rs -o "$RUNNER_TEMP/stdlib-profiles"
+              "$RUNNER_TEMP/stdlib-profiles"
+              node src/library-layers.mjs .
+              (cd tools/atto-stdlib && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+              ;;
+            library-provenance)
+              (cd tools/atto-stdlib && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+              node src/library-layers.mjs .
+              ;;
+            borrow-proof)
+              test "$(git hash-object stdlib/core/borrow_ranges.atto)" = a5373903f6752c40b0e667a46a4654342bca5142
+              test "$(git hash-object formal/borrow-ranges-v1.smt2)" = 2d9edd9f3c0f62270e499129b3a53a636a71f385
+              sudo apt-get update
+              sudo apt-get install -y z3
+              timeout 60 z3 -smt2 formal/borrow-ranges-v1.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+              test ! -s "$RUNNER_TEMP/proof.err"
+              cat "$RUNNER_TEMP/proof.out"
+              diff -u formal/borrow-ranges-v1.expected "$RUNNER_TEMP/proof.out"
+              node --test tests/canonical-stdlib-bytes.test.mjs tests/alloc_core_std_source.test.mjs
+              ;;
+            rust-guest)
+              rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
+              cargo +1.85.1 build --locked --release --bin attoc
+              node tests/atto_libraries.mjs target/release/attoc
+              ;;
+            llvm-guest)
+              sudo apt-get update
+              sudo apt-get install -y build-essential cmake clang llvm-dev
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+              cmake --build build --target oreslang-llvmc --parallel 2
+              ctest --test-dir build -R '^native_atto_libraries_v1$' --no-tests=error --output-on-failure
+              ;;
+            *) exit 2 ;;
+          esac
+          git diff --exit-code HEAD --
+          echo "FOCUSED_PUBLIC_QUALIFICATION_COMPLETE $LANE"
