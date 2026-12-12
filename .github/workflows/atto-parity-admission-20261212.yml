@@ -1,0 +1,135 @@
+name: Public Atto shared-source merge qualification
+on:
+  push:
+    branches: ['ci/atto-parity-admission-20261212']
+permissions: {}
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo PUBLIC_SOURCE_FREE_RUNNER_ADMITTED
+  qualify:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: common
+            repo: atto-common-source
+            head: c9ed5f71afb3e9dad3875682b6af7d7ce077b0fa
+            tree: 1c407cdd234672aef1f12fc661f47ee7b28a0a53
+          - lane: spec
+            repo: atto-spec
+            head: 392368f2467134d6f801f9bd007ae2d9a6903958
+            tree: 11004deaa05763d9a764b66ef1cddd2d72e95520
+          - lane: rust
+            repo: atto-source.rs
+            head: ee31a3638d21a9bb9fabc856d516bbc1cdec27a4
+            tree: ecf77b2583b54e4054dea4e3bf5287b57142f9ee
+          - lane: llvm
+            repo: atto-source.llvm
+            head: 9b44c857f94774aa5ee7281c6df5e1f98d013815
+            tree: 5b39bc025b03253527829a7197ad61c6bc785410
+          - lane: java
+            repo: atto-source.java
+            head: db7152578407cb520aac9312f46ab342cedb8c3d
+            tree: ab5d48ccff1c313299b26086278ebb3cfabd63a7
+          - lane: net
+            repo: atto-source.net
+            head: d24c2d6a895ce05195bdcb29d1b80c401a95f5e4
+            tree: 006bec126f053849fa5791c5d5c79434bd02ae65
+    env:
+      LANE: ${{ matrix.lane }}
+      SOURCE_REPO: ${{ matrix.repo }}
+      SOURCE_HEAD: ${{ matrix.head }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      GIT_CONFIG_NOSYSTEM: '1'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Verify exact public source commit and tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/$SOURCE_REPO.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - name: Verify committed pin with updated tool and trusted upstream
+        if: matrix.lane != 'common' && matrix.lane != 'spec'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init common
+          git -C common -c credential.helper= fetch --no-tags https://github.com/atto-lang/atto-common-source.git refs/heads/main:refs/remotes/origin/main c9ed5f71afb3e9dad3875682b6af7d7ce077b0fa
+          git -C common checkout --detach c9ed5f71afb3e9dad3875682b6af7d7ce077b0fa
+          test "$(git -C common rev-parse 'HEAD^{tree}')" = 1c407cdd234672aef1f12fc661f47ee7b28a0a53
+          git -C common fsck --full --strict
+          cargo run --locked --manifest-path common/tools/atto-stdlib/Cargo.toml -- --compiler source audit --upstream common --upstream-ref refs/remotes/origin/main --require-lock
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        if: matrix.lane == 'java'
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        if: matrix.lane == 'net'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Execute scoped regression and guest qualification
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          case "$LANE" in
+            common)
+              (cd tools/atto-stdlib && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+              node --test tests/library-layers.test.mjs tests/canonical-stdlib-bytes.test.mjs tests/alloc_core_std_source.test.mjs tests/byte_buffer_source_contract.test.mjs
+              rustc --edition=2021 --test -D warnings tests/stdlib_profiles.rs -o "$RUNNER_TEMP/profiles"
+              "$RUNNER_TEMP/profiles"
+              node src/library-layers.mjs .
+              ;;
+            spec)
+              node --test tests/compiler-stage-matrix.test.mjs
+              node scripts/compiler-stage-matrix.mjs > "$RUNNER_TEMP/matrix.json"
+              node -e 'const m=require(process.argv[1]); console.log(m.certification,m.counts)' "$RUNNER_TEMP/matrix.json"
+              cargo test --locked --offline --manifest-path tools/spec-lint/Cargo.toml
+              cargo run --locked --offline --quiet --manifest-path tools/spec-lint/Cargo.toml -- .
+              ;;
+            rust)
+              rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
+              cargo +1.85.1 test --locked
+              cargo +1.85.1 build --locked --release --bin attoc
+              node tests/atto_libraries.mjs target/release/attoc
+              ;;
+            llvm)
+              sudo apt-get update
+              sudo apt-get install -y build-essential cmake clang llvm-dev
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+              cmake --build build --target oreslang-llvmc --parallel 2
+              ctest --test-dir build -R '^native_atto_libraries_v1$' --no-tests=error -V
+              ;;
+            java)
+              mvn -B -ntp -Dmaven.test.skip=true compile dependency:build-classpath -Dmdep.outputFile=target/shared-stdlib-classpath
+              cmp library/core/cmp.atto target/classes/dev/oreslang/lib/core/cmp.atto
+              classpath="$PWD/target/classes:$(cat target/shared-stdlib-classpath)"
+              for guest in core_cmp java_core_cmp_extensions; do
+                status=0
+                java --enable-native-access=ALL-UNNAMED -Dpolyglot.engine.WarnInterpreterOnly=false -cp "$classpath" dev.oreslang.launcher.OresMain "tests/atto_libraries/$guest.atto" || status=$?
+                test "$status" -eq 42
+                echo "PASS $guest.atto (exit $status)"
+              done
+              ;;
+            net)
+              dotnet run -c Release --project verification/Ores.Net.Tests
+              ;;
+            *) exit 2 ;;
+          esac
+          git diff --exit-code HEAD --
+          echo "PUBLIC_FOCUSED_QUALIFICATION_COMPLETE $LANE"
