@@ -1,0 +1,103 @@
+name: Combined public Atto library and instrumentation contracts
+on:
+  push:
+    branches: ['ci/atto-public-combined-contracts-20261212']
+permissions: {}
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: printf '%s\n' PUBLIC_SOURCE_FREE_RUNNER_ADMITTED
+  contracts:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: borrow
+            head: db9c1a0b72ca292b054948bc25e68cfe39f420ed
+            tree: c32e42fff615561620856b721ba118eae80e316e
+          - lane: instrumentation
+            head: c499f1746b8d49e970d5e5bf6162548ad17a8fc1
+            tree: 960795a4aed2968b45c5b36fbeb7fd2837f1c243
+    steps:
+      - name: Verify exact public commit and tree
+        shell: bash
+        env:
+          HEAD_SHA: ${{ matrix.head }}
+          TREE_SHA: ${{ matrix.tree }}
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-common-source.git "$HEAD_SHA"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$TREE_SHA"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - name: Verify merged profiles, canonical bytes and SMT mutation witnesses
+        if: matrix.lane == 'borrow'
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED: ${{ matrix.head }}
+        run: |
+          set -euo pipefail
+          node --test tests/library-layers.test.mjs tests/canonical-stdlib-bytes.test.mjs tests/byte_buffer_source_contract.test.mjs tests/alloc_core_std_source.test.mjs
+          rustc --edition=2021 --test -D warnings tests/stdlib_profiles.rs -o "$RUNNER_TEMP/profiles"
+          "$RUNNER_TEMP/profiles"
+          node src/library-layers.mjs .
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD^{tree}
+          test "$(git hash-object stdlib/core/borrow_ranges.atto)" = a5373903f6752c40b0e667a46a4654342bca5142
+          test "$(git hash-object formal/borrow-ranges-v1.smt2)" = 2d9edd9f3c0f62270e499129b3a53a636a71f385
+          if ! command -v z3 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y z3
+          fi
+          z3 --version
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          timeout 60 z3 -smt2 formal/borrow-ranges-v1.smt2 > "$work/out" 2> "$work/err"
+          test ! -s "$work/err"
+          cat "$work/out"
+          diff -u formal/borrow-ranges-v1.expected "$work/out"
+          # Actual single-definition mutations; replay the original ordered obligations.
+          model=formal/borrow-ranges-v1.smt2
+          sed 's/(and (> n 0) (> m 0) (ite/(and (ite/' "$model" > "$work/empty.smt2"
+          sed 's/(< (- b a) n) (< (- a b) m)/(<= (- b a) n) (<= (- a b) m)/' "$model" > "$work/adjacent.smt2"
+          sed 's/(not w) (= q 0)))/(not w)))/' "$model" > "$work/queue.smt2"
+          for mutation in empty adjacent queue; do
+            if cmp -s "$model" "$work/$mutation.smt2"; then
+              echo "Mutation did not change model: $mutation" >&2
+              exit 1
+            fi
+            timeout 60 z3 -smt2 "$work/$mutation.smt2" > "$work/$mutation.out" 2> "$work/$mutation.err"
+            test ! -s "$work/$mutation.err"
+            cat "$work/$mutation.out"
+            case "$mutation" in
+              empty)    printf '%s\n' unsat sat unsat unsat unsat unsat unsat unsat sat sat ;;
+              adjacent) printf '%s\n' unsat sat unsat unsat unsat unsat unsat sat unsat sat ;;
+              queue)    printf '%s\n' unsat unsat unsat unsat unsat sat unsat sat sat unsat ;;
+            esac | diff -u - "$work/$mutation.out"
+          done
+          echo 'BORROW_RANGE_ACTUAL_MUTATIONS_DETECTED'
+          rustc --version
+          rustc --edition=2021 --test -D warnings tests/borrow_ranges_oracle.rs -o "$work/borrow-ranges-oracle"
+          "$work/borrow-ranges-oracle"
+          git diff --exit-code HEAD --
+          echo 'ABSTRACT_SCALAR_PROOF_ONLY; no compiler/runtime refinement'
+      - name: Verify instrumentation mode semantics and authorization
+        if: matrix.lane == 'instrumentation'
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          node --test tests/instrumentation-v1.test.mjs
+          git diff --exit-code HEAD --
