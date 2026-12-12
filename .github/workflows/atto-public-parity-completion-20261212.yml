@@ -1,0 +1,220 @@
+name: Public Atto parity completion checks
+on:
+  push:
+    branches: ['ci/atto-public-parity-completion-20261212']
+permissions: {}
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: printf '%s\n' PUBLIC_SOURCE_FREE_RUNNER_ADMITTED
+  common-full-affected-gates:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_REPO: atto-common-source
+      SOURCE_HEAD: 8413d93f74507d070d6147a8cf1945ba2b4daf32
+      SOURCE_TREE: 19473d20d2e76d83fb09b19bcc975bafc0c8298c
+    steps:
+      - name: Anonymous checkout and exact source verification
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/$SOURCE_REPO.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - name: Execute exact-head qualification
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED: 8413d93f74507d070d6147a8cf1945ba2b4daf32
+        run: |
+          set -euo pipefail
+          node --test tests/library-layers.test.mjs tests/zorde-core-primitives.test.mjs tests/zorde-borrowed-view-model.test.mjs
+          node tests/zorde-promotion-transaction-model.mjs
+          node --test tests/zorde-packed-source-equivalence.test.mjs
+          node src/library-layers.mjs .
+          rustc --edition=2021 --test -D warnings tests/byte_buffer_reference.rs -o "$RUNNER_TEMP/atto-byte-buffer-reference"
+          "$RUNNER_TEMP/atto-byte-buffer-reference"
+          cmake -S native -B "$RUNNER_TEMP/atto-common-native" -DATTO_COMMON_SANITIZERS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build "$RUNNER_TEMP/atto-common-native" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/atto-common-native" --no-tests=error --output-on-failure
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse 'HEAD^{tree}'
+          if ! command -v z3 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y z3
+          fi
+          z3 --version
+          model=tests/formal/zorde-checked-promotion.smt2
+          git hash-object "$model"
+          output="$(mktemp)"
+          trap 'rm -f "$output"' EXIT
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat) <(grep -E '^(sat|unsat|unknown)$' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          model=tests/formal/zorde-chunk-accounting.smt2
+          git hash-object "$model"
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat sat sat sat sat) <(grep -E '^(sat|unsat|unknown)$' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          model=tests/formal/zorde-utf8-transition.smt2
+          git hash-object "$model"
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat) <(grep -xE 'sat|unsat|unknown' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          model=tests/formal/zorde-packed-scan.smt2
+          git hash-object "$model"
+          test "$(sha256sum "$model" | cut -d' ' -f1)" = 8fc6e99b43bcab10603a9ecfa112e247be8a4fe217d47fcdc073bee7725ea7eb
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat) <(grep -xE 'sat|unsat|unknown' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          model=tests/formal/zorde-division-free-quotient.smt2
+          git hash-object "$model"
+          test "$(sha256sum "$model" | cut -d' ' -f1)" = 63c09db08a5986aa7f1774aa4f3b3d3e254ea353517c49928a22960a2e4aeeb9
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u <(printf '%s\n' unsat unsat unsat sat sat) <(grep -xE 'sat|unsat|unknown' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          model=formal/core-cmp-i64-v1.smt2
+          git hash-object "$model"
+          timeout 60 z3 -smt2 "$model" | tee "$output"
+          diff -u formal/core-cmp-i64-v1.expected <(grep -xE 'sat|unsat|unknown' "$output")
+          if grep -Eiq '^\(error|^error|^unsupported' "$output"; then exit 1; fi
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+  borrow-layer-proof:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_REPO: atto-common-source
+      SOURCE_HEAD: 046fcead7857798c708115627ab2edcffb44a9fd
+      SOURCE_TREE: 7ea7d3d6691e4da34e2bcbde82972bfd3bb4893e
+    steps:
+      - name: Anonymous checkout and exact source verification
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/$SOURCE_REPO.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - name: Execute exact-head qualification
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED: 046fcead7857798c708115627ab2edcffb44a9fd
+        run: |
+          set -euo pipefail
+          node --test tests/library-layers.test.mjs tests/canonical-stdlib-bytes.test.mjs tests/byte_buffer_source_contract.test.mjs tests/alloc_core_std_source.test.mjs
+          node src/library-layers.mjs .
+          sudo apt-get update
+          sudo apt-get install -y z3
+          test "$(git hash-object stdlib/core/borrow_ranges.atto)" = a5373903f6752c40b0e667a46a4654342bca5142
+          test "$(git hash-object formal/borrow-ranges-v1.smt2)" = 2d9edd9f3c0f62270e499129b3a53a636a71f385
+          timeout 60 z3 -smt2 formal/borrow-ranges-v1.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          diff -u formal/borrow-ranges-v1.expected "$RUNNER_TEMP/proof.out"
+          git diff --exit-code HEAD --
+  java-guest:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_REPO: atto-source.java
+      SOURCE_HEAD: db7152578407cb520aac9312f46ab342cedb8c3d
+      SOURCE_TREE: ab5d48ccff1c313299b26086278ebb3cfabd63a7
+    steps:
+      - name: Anonymous checkout and exact source verification
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/$SOURCE_REPO.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+      - name: Execute exact-head qualification
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED: db7152578407cb520aac9312f46ab342cedb8c3d
+        run: |
+          set -euo pipefail
+          java --version
+          mvn -B -ntp -Dmaven.test.skip=true compile dependency:build-classpath -Dmdep.outputFile=target/shared-stdlib-classpath
+          cmp library/core/cmp.atto target/classes/dev/oreslang/lib/core/cmp.atto
+          classpath="$PWD/target/classes:$(cat target/shared-stdlib-classpath)"
+          for guest in core_cmp java_core_cmp_extensions; do
+            status=0
+            java --enable-native-access=ALL-UNNAMED -Dpolyglot.engine.WarnInterpreterOnly=false -cp "$classpath" dev.oreslang.launcher.OresMain "tests/atto_libraries/$guest.atto" || status=$?
+            test "$status" -eq 42
+            echo "PASS $guest.atto (exit $status)"
+          done
+          git diff --exit-code HEAD --
+  net-guest:
+    needs: capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_REPO: atto-source.net
+      SOURCE_HEAD: d24c2d6a895ce05195bdcb29d1b80c401a95f5e4
+      SOURCE_TREE: 006bec126f053849fa5791c5d5c79434bd02ae65
+    steps:
+      - name: Anonymous checkout and exact source verification
+        shell: bash
+        env:
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/$SOURCE_REPO.git" "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          git -C source fsck --full --strict
+          test -z "$(git -C source status --porcelain)"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Execute exact-head qualification
+        shell: bash
+        working-directory: source
+        env:
+          EXPECTED: d24c2d6a895ce05195bdcb29d1b80c401a95f5e4
+        run: |
+          set -euo pipefail
+          dotnet --info
+          dotnet run -c Release --project verification/Ores.Net.Tests
+          git diff --exit-code HEAD --
